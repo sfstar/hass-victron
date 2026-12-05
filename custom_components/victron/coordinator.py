@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections import OrderedDict
 from datetime import timedelta
 import logging
+import time
 
 import pymodbus
 
@@ -30,6 +31,7 @@ from .const import (
     register_info_dict,
 )
 from .hub import VictronHub
+from .partial_read import contiguous_runs, find_unbacked, read_runs
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -56,6 +58,10 @@ class victronEnergyDeviceUpdateCoordinator(DataUpdateCoordinator):
         self.api.connect()
         self.decodeInfo = decodeInfo
         self.interval = interval
+        # Registers the GX does not serve, per (unit, block). Probed once
+        # after a failed block read; a restart probes again.
+        self._unbacked: dict[tuple[str, str], set[str]] = {}
+        self._probe_after: dict[tuple[str, str], float] = {}
 
     # async def force_update_data(self) -> None:
     #     data = await self._async_update_data()
@@ -76,9 +82,31 @@ class victronEnergyDeviceUpdateCoordinator(DataUpdateCoordinator):
 
         for unit, registerInfo in self.decodeInfo.items():
             for name in registerInfo:
-                data = await self.fetch_registers(unit, register_info_dict[name])
-                # TODO safety check if result is actual data if not unavailable
-                if data.isError():
+                block_key = (str(unit), name)
+                data = None
+                partial = None
+                if block_key not in self._unbacked:
+                    data = await self.fetch_registers(unit, register_info_dict[name])
+                if data is None or (
+                    data.isError() and getattr(data, "exception_code", None) is not None
+                ):
+                    partial = await self.hass.async_add_executor_job(
+                        self._read_partial, unit, name
+                    )
+                if partial is not None:
+                    runs, unbacked = partial
+                    for run, response in runs:
+                        parsed_data.update(
+                            self.parse_register_data(response, run, unit)
+                        )
+                    for key in register_info_dict[name]:
+                        full_key = str(unit) + "." + key
+                        if key in unbacked:
+                            parsed_data[full_key] = None
+                            unavailable_entities[full_key] = False
+                        else:
+                            unavailable_entities[full_key] = True
+                elif data is None or data.isError():
                     # raise error
                     # TODO change this to work with partial updates
                     for key in register_info_dict[name]:
@@ -175,6 +203,41 @@ class victronEnergyDeviceUpdateCoordinator(DataUpdateCoordinator):
     def processed_data(self):
         """Return the processed data."""
         return self.data
+
+    def _read_partial(self, unit, name):
+        """Read a block around registers the GX does not serve (executor).
+
+        Returns (runs, unbacked keys), or None when the block cannot be read.
+        """
+        registers = register_info_dict[name]
+        block_key = (str(unit), name)
+        unbacked = self._unbacked.get(block_key)
+        if unbacked is None:
+            if time.monotonic() < self._probe_after.get(block_key, 0.0):
+                return None
+            unbacked = find_unbacked(self.api.read_holding_registers, unit, registers)
+            if len(unbacked) >= len(registers):
+                # Nothing answers: treat as an absent device, retry later.
+                self._probe_after[block_key] = time.monotonic() + 1800
+                return None
+            self._unbacked[block_key] = unbacked
+            _LOGGER.warning(
+                "Unit %s block %s: the GX does not serve %d of %d registers; "
+                "reading around them (these entities stay unavailable): %s",
+                unit,
+                name,
+                len(unbacked),
+                len(registers),
+                ", ".join(sorted(unbacked)),
+            )
+        runs = read_runs(
+            self.api.read_holding_registers,
+            unit,
+            contiguous_runs(registers, unbacked),
+        )
+        if runs is None:
+            return None
+        return runs, unbacked
 
     async def fetch_registers(self, unit, registerData):
         """Fetch the registers."""
