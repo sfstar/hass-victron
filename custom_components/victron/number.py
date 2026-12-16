@@ -259,16 +259,17 @@ class VictronNumber(NumberEntity):
     async def async_set_native_value(self, value: float) -> None:
         """Update the current value."""
         # TODO convert float to int again with scale respected
-        if value < 0:
-            value = UINT16_MAX + value
+        raw = self.coordinator.encode_scaling(
+            value,
+            self.description.native_unit_of_measurement,
+            self.description.scale,
+        )
+        if raw < 0:
+            raw += UINT16_MAX + 1
         self.coordinator.write_register(
             unit=self.description.slave,
             address=self.description.address,
-            value=self.coordinator.encode_scaling(
-                value,
-                self.description.native_unit_of_measurement,
-                self.description.scale,
-            ),
+            value=raw,
         )
         await self.coordinator.async_update_local_entry(self.data_key, int(value))
 
@@ -286,12 +287,6 @@ class VictronNumber(NumberEntity):
             # off or went offline). Report unknown rather than raising on every
             # coordinator update.
             return None
-        if value is None:
-            return None
-        if value > round(
-            UINT16_MAX / 2
-        ):  # Half of the UINT16 is reserved for positive and half for negative values
-            value = value - UINT16_MAX
         return value
 
     @property
