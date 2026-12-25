@@ -100,6 +100,7 @@ async def async_setup_entry(
                             address=registerInfo.register,
                             scale=registerInfo.scale,
                             native_step=registerInfo.step,
+                            data_type=registerInfo.dataType,
                         )
                         _LOGGER.debug("composed description == %s", descriptions)
                         descriptions.append(description)
@@ -238,6 +239,7 @@ class VictronNumberMixin:
 
     scale: int | None = None
     mode: bool | None = None
+    data_type: str = UINT16
 
 
 @dataclass
@@ -299,13 +301,23 @@ class VictronNumber(NumberEntity):
             self.description.native_unit_of_measurement,
             self.description.scale,
         )
-        if raw < 0:
-            raw += UINT16_MAX + 1
-        self.coordinator.write_register(
-            unit=self.description.slave,
-            address=self.description.address,
-            value=raw,
-        )
+        if self.description.data_type in (INT32, UINT32):
+            # Both registers in one request, high word first. The GX merges a
+            # write of one register into the current value of the other.
+            raw &= 0xFFFFFFFF
+            self.coordinator.write_registers(
+                unit=self.description.slave,
+                address=self.description.address,
+                values=[raw >> 16, raw & UINT16_MAX],
+            )
+        else:
+            if raw < 0:
+                raw += UINT16_MAX + 1
+            self.coordinator.write_register(
+                unit=self.description.slave,
+                address=self.description.address,
+                value=raw,
+            )
         await self.coordinator.async_update_local_entry(self.data_key, int(value))
 
     @property

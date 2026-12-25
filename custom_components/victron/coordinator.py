@@ -197,6 +197,10 @@ class victronEnergyDeviceUpdateCoordinator(DataUpdateCoordinator):
     # TODO raise specific write error
     # _LOGGER.error("failed to write to option:", e
 
+    def write_registers(self, unit, address, values):
+        """Write consecutive registers in one request."""
+        return self.api.write_registers(unit=unit, address=address, values=values)
+
     def api_write(self, unit, address, value):
         """Write to the api."""
         # recycle connection
