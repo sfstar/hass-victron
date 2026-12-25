@@ -118,7 +118,7 @@ class victronEnergyDeviceUpdateCoordinator(DataUpdateCoordinator):
         """Parse the register data using convert_from_registers."""
         decoded_data = OrderedDict()
         registers = buffer.registers
-        offset = 0
+        start = self.api.get_first_register_id(registerInfo)
 
         for key, value in registerInfo.items():
             full_key = f"{unit}.{key}"
@@ -131,6 +131,7 @@ class victronEnergyDeviceUpdateCoordinator(DataUpdateCoordinator):
                 count = 4
             elif isinstance(value.dataType, STRING):
                 count = value.dataType.length
+            offset = value.register - start
             segment = registers[offset : offset + count]
 
             if isinstance(value.dataType, STRING):
@@ -142,7 +143,6 @@ class victronEnergyDeviceUpdateCoordinator(DataUpdateCoordinator):
                 decoded_data[full_key] = self.decode_scaling(
                     raw, value.scale, value.unit
                 )
-            offset += count
 
         return decoded_data
 
