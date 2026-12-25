@@ -56,6 +56,7 @@ class victronEnergyDeviceUpdateCoordinator(DataUpdateCoordinator):
         self.api.connect()
         self.decodeInfo = decodeInfo
         self.interval = interval
+        self._units_without_data: set = set()
 
     # async def force_update_data(self) -> None:
     #     data = await self._async_update_data()
@@ -75,6 +76,7 @@ class victronEnergyDeviceUpdateCoordinator(DataUpdateCoordinator):
             self.data = {"data": OrderedDict(), "availability": OrderedDict()}
 
         for unit, registerInfo in self.decodeInfo.items():
+            unit_has_data = True
             for name in registerInfo:
                 data = await self.fetch_registers(unit, register_info_dict[name])
                 # TODO safety check if result is actual data if not unavailable
@@ -85,11 +87,7 @@ class victronEnergyDeviceUpdateCoordinator(DataUpdateCoordinator):
                         full_key = str(unit) + "." + key
                         # self.data["data"][full_key] = None
                         unavailable_entities[full_key] = False
-
-                    _LOGGER.warning(
-                        "No valid data returned for entities of slave: %s (if the device continues to no longer update) check if the device was physically removed. Before opening an issue please force a rescan to attempt to resolve this issue",
-                        unit,
-                    )
+                    unit_has_data = False
                 else:
                     parsed_data = OrderedDict(
                         list(parsed_data.items())
@@ -102,6 +100,18 @@ class victronEnergyDeviceUpdateCoordinator(DataUpdateCoordinator):
                     for key in register_info_dict[name]:
                         full_key = str(unit) + "." + key
                         unavailable_entities[full_key] = True
+
+            # Log only the changes, not every poll of an unavailable unit
+            if unit_has_data:
+                if unit in self._units_without_data:
+                    self._units_without_data.remove(unit)
+                    _LOGGER.info("Valid data returned again for slave: %s", unit)
+            elif unit not in self._units_without_data:
+                self._units_without_data.add(unit)
+                _LOGGER.info(
+                    "No valid data returned for entities of slave: %s (if the device continues to no longer update) check if the device was physically removed. Before opening an issue please force a rescan to attempt to resolve this issue",
+                    unit,
+                )
 
         return {
             "register_set": self.decodeInfo,
