@@ -305,7 +305,7 @@ class VictronNumber(NumberEntity):
             # Both registers in one request, high word first. The GX merges a
             # write of one register into the current value of the other.
             raw &= 0xFFFFFFFF
-            self.coordinator.write_registers(
+            await self.coordinator.async_write_registers(
                 unit=self.description.slave,
                 address=self.description.address,
                 values=[raw >> 16, raw & UINT16_MAX],
@@ -313,7 +313,7 @@ class VictronNumber(NumberEntity):
         else:
             if raw < 0:
                 raw += UINT16_MAX + 1
-            self.coordinator.write_register(
+            await self.coordinator.async_write_register(
                 unit=self.description.slave,
                 address=self.description.address,
                 value=raw,
