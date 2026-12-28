@@ -78,10 +78,8 @@ class VictronHub:
         return self._client.connect()
 
     def disconnect(self):
-        """Disconnect from the Modbus TCP server."""
-        if self._client.is_socket_open():
-            return self._client.close()
-        return None
+        """Close the connection, and on pymodbus 3.17+ the client's own thread."""
+        self._client.close()
 
     def write_register(self, unit, address, value):
         """Write a register."""
