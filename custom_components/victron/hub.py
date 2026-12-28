@@ -90,6 +90,13 @@ class VictronHub:
             address=address, value=value, device_id=slave
         )
 
+    def write_registers(self, unit, address, values):
+        """Write consecutive registers in one request."""
+        slave = int(unit) if unit is not None else 1
+        return self._client.write_registers(
+            address=address, values=values, device_id=slave
+        )
+
     def read_holding_registers(self, unit, address, count):
         """Read holding registers."""
         slave = int(unit) if unit else 1

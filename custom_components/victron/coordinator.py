@@ -187,20 +187,27 @@ class victronEnergyDeviceUpdateCoordinator(DataUpdateCoordinator):
         except HomeAssistantError as e:
             raise UpdateFailed("Fetching registers failed") from e
 
-    def write_register(self, unit, address, value):
-        """Write to the register."""
-        # try:
+    async def async_write_register(self, unit, address, value):
+        """Write one register without blocking the event loop."""
+        result = await self.hass.async_add_executor_job(
+            self.api.write_register, unit, address, value
+        )
+        self._raise_on_write_error(result, unit, address)
 
-        self.api_write(unit, address, value)
+    async def async_write_registers(self, unit, address, values):
+        """Write consecutive registers in one request without blocking the event loop."""
+        result = await self.hass.async_add_executor_job(
+            self.api.write_registers, unit, address, values
+        )
+        self._raise_on_write_error(result, unit, address)
 
-    # except HomeAssistantError as e:
-    # TODO raise specific write error
-    # _LOGGER.error("failed to write to option:", e
-
-    def api_write(self, unit, address, value):
-        """Write to the api."""
-        # recycle connection
-        return self.api.write_register(unit=unit, address=address, value=value)
+    @staticmethod
+    def _raise_on_write_error(result, unit, address):
+        """Raise when the device answered the write with a Modbus exception."""
+        if result.isError():
+            raise HomeAssistantError(
+                f"Unit {unit} rejected the write to register {address}: {result}"
+            )
 
     def api_update(self, unit, registerInfo):
         """Update the api."""
