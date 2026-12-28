@@ -6,13 +6,6 @@ from collections import OrderedDict
 from datetime import timedelta
 import logging
 
-import pymodbus
-
-if "3.7.0" <= pymodbus.__version__ <= "3.7.4":
-    from pymodbus.pdu.register_read_message import ReadHoldingRegistersResponse
-else:
-    from pymodbus.pdu.register_message import ReadHoldingRegistersResponse
-
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
@@ -111,7 +104,7 @@ class victronEnergyDeviceUpdateCoordinator(DataUpdateCoordinator):
 
     def parse_register_data(
         self,
-        buffer: ReadHoldingRegistersResponse,
+        buffer,
         registerInfo: OrderedDict[str, RegisterInfo],
         unit: int,
     ) -> dict:
