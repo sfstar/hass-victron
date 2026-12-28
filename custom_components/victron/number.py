@@ -33,7 +33,11 @@ from .const import (
     CONF_NUMBER_OF_PHASES,
     CONF_USE_SLIDERS,
     DOMAIN,
+    INT16,
+    INT32,
+    UINT16,
     UINT16_MAX,
+    UINT32,
     SliderWriteType,
     register_info_dict,
 )
@@ -67,6 +71,21 @@ async def async_setup_entry(
                     )
 
                     if isinstance(registerInfo.entityType, SliderWriteType):
+                        min_value, max_value = clamp_to_register(
+                            determine_min_value(
+                                registerInfo.unit,
+                                config_entry.options,
+                                registerInfo.entityType.powerType,
+                                registerInfo.entityType.negative,
+                            ),
+                            determine_max_value(
+                                registerInfo.unit,
+                                config_entry.options,
+                                registerInfo.entityType.powerType,
+                            ),
+                            registerInfo.dataType,
+                            registerInfo.scale,
+                        )
                         description = VictronEntityDescription(
                             key=register_name,
                             name=register_name.replace("_", " "),
@@ -75,17 +94,8 @@ async def async_setup_entry(
                             mode=NumberMode.SLIDER
                             if config_entry.options[CONF_USE_SLIDERS]
                             else NumberMode.BOX,
-                            native_min_value=determine_min_value(
-                                registerInfo.unit,
-                                config_entry.options,
-                                registerInfo.entityType.powerType,
-                                registerInfo.entityType.negative,
-                            ),
-                            native_max_value=determine_max_value(
-                                registerInfo.unit,
-                                config_entry.options,
-                                registerInfo.entityType.powerType,
-                            ),
+                            native_min_value=min_value,
+                            native_max_value=max_value,
                             entity_category=EntityCategory.CONFIG,
                             address=registerInfo.register,
                             scale=registerInfo.scale,
@@ -195,6 +205,31 @@ def determine_max_value(
     if powerType == "uint16":
         return UINT16_MAX
     return 0
+
+
+REGISTER_RANGES = {
+    INT16: (-(2**15), 2**15 - 1),
+    UINT16: (0, 2**16 - 1),
+    INT32: (-(2**31), 2**31 - 1),
+    UINT32: (0, 2**32 - 1),
+}
+
+
+def clamp_to_register(min_value, max_value, data_type, scale):
+    """Limit the range to the values the register can hold.
+
+    The range from the options can exceed the register: 3 phases of 230 V and
+    80 A give -55200 W, but an int16 register at scale 1 holds -32768 to 32767,
+    and a larger value wraps around and changes its sign.
+    """
+    if data_type not in REGISTER_RANGES:
+        return min_value, max_value
+    low, high = (raw / (scale or 1) for raw in REGISTER_RANGES[data_type])
+    if min_value is not None:
+        min_value = max(min_value, low)
+    if max_value is not None:
+        max_value = min(max_value, high)
+    return min_value, max_value
 
 
 @dataclass
