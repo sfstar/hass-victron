@@ -33,7 +33,11 @@ from .const import (
     CONF_NUMBER_OF_PHASES,
     CONF_USE_SLIDERS,
     DOMAIN,
+    INT16,
+    INT32,
+    UINT16,
     UINT16_MAX,
+    UINT32,
     SliderWriteType,
     register_info_dict,
 )
@@ -67,6 +71,21 @@ async def async_setup_entry(
                     )
 
                     if isinstance(registerInfo.entityType, SliderWriteType):
+                        min_value, max_value = clamp_to_register(
+                            determine_min_value(
+                                registerInfo.unit,
+                                config_entry.options,
+                                registerInfo.entityType.powerType,
+                                registerInfo.entityType.negative,
+                            ),
+                            determine_max_value(
+                                registerInfo.unit,
+                                config_entry.options,
+                                registerInfo.entityType.powerType,
+                            ),
+                            registerInfo.dataType,
+                            registerInfo.scale,
+                        )
                         description = VictronEntityDescription(
                             key=register_name,
                             name=register_name.replace("_", " "),
@@ -75,21 +94,13 @@ async def async_setup_entry(
                             mode=NumberMode.SLIDER
                             if config_entry.options[CONF_USE_SLIDERS]
                             else NumberMode.BOX,
-                            native_min_value=determine_min_value(
-                                registerInfo.unit,
-                                config_entry.options,
-                                registerInfo.entityType.powerType,
-                                registerInfo.entityType.negative,
-                            ),
-                            native_max_value=determine_max_value(
-                                registerInfo.unit,
-                                config_entry.options,
-                                registerInfo.entityType.powerType,
-                            ),
+                            native_min_value=min_value,
+                            native_max_value=max_value,
                             entity_category=EntityCategory.CONFIG,
                             address=registerInfo.register,
                             scale=registerInfo.scale,
                             native_step=registerInfo.step,
+                            data_type=registerInfo.dataType,
                         )
                         _LOGGER.debug("composed description == %s", descriptions)
                         descriptions.append(description)
@@ -197,12 +208,38 @@ def determine_max_value(
     return 0
 
 
+REGISTER_RANGES = {
+    INT16: (-(2**15), 2**15 - 1),
+    UINT16: (0, 2**16 - 1),
+    INT32: (-(2**31), 2**31 - 1),
+    UINT32: (0, 2**32 - 1),
+}
+
+
+def clamp_to_register(min_value, max_value, data_type, scale):
+    """Limit the range to the values the register can hold.
+
+    The range from the options can exceed the register: 3 phases of 230 V and
+    80 A give -55200 W, but an int16 register at scale 1 holds -32768 to 32767,
+    and a larger value wraps around and changes its sign.
+    """
+    if data_type not in REGISTER_RANGES:
+        return min_value, max_value
+    low, high = (raw / (scale or 1) for raw in REGISTER_RANGES[data_type])
+    if min_value is not None:
+        min_value = max(min_value, low)
+    if max_value is not None:
+        max_value = min(max_value, high)
+    return min_value, max_value
+
+
 @dataclass
 class VictronNumberMixin:
     """A class that describes number entities."""
 
     scale: int | None = None
     mode: bool | None = None
+    data_type: str = UINT16
 
 
 @dataclass
@@ -259,17 +296,28 @@ class VictronNumber(NumberEntity):
     async def async_set_native_value(self, value: float) -> None:
         """Update the current value."""
         # TODO convert float to int again with scale respected
-        if value < 0:
-            value = UINT16_MAX + value
-        self.coordinator.write_register(
-            unit=self.description.slave,
-            address=self.description.address,
-            value=self.coordinator.encode_scaling(
-                value,
-                self.description.native_unit_of_measurement,
-                self.description.scale,
-            ),
+        raw = self.coordinator.encode_scaling(
+            value,
+            self.description.native_unit_of_measurement,
+            self.description.scale,
         )
+        if self.description.data_type in (INT32, UINT32):
+            # Both registers in one request, high word first. The GX merges a
+            # write of one register into the current value of the other.
+            raw &= 0xFFFFFFFF
+            self.coordinator.write_registers(
+                unit=self.description.slave,
+                address=self.description.address,
+                values=[raw >> 16, raw & UINT16_MAX],
+            )
+        else:
+            if raw < 0:
+                raw += UINT16_MAX + 1
+            self.coordinator.write_register(
+                unit=self.description.slave,
+                address=self.description.address,
+                value=raw,
+            )
         await self.coordinator.async_update_local_entry(self.data_key, int(value))
 
     @property
@@ -286,12 +334,6 @@ class VictronNumber(NumberEntity):
             # off or went offline). Report unknown rather than raising on every
             # coordinator update.
             return None
-        if value is None:
-            return None
-        if value > round(
-            UINT16_MAX / 2
-        ):  # Half of the UINT16 is reserved for positive and half for negative values
-            value = value - UINT16_MAX
         return value
 
     @property
